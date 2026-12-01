@@ -1,8 +1,11 @@
 //! MacShell — protótipo da Fase 0 (interface estilo macOS para Windows 11).
 
+pub mod estado;
 pub mod geom;
+pub mod guarda;
 pub mod medicoes;
 pub mod monitors;
+pub mod taskbar;
 pub mod ui {
     pub mod barra;
     pub mod janela;

@@ -80,6 +80,15 @@ impl Barra {
         self.janela.set_rect(r, self.monitor.dpi);
     }
 
+    /// O Explorer reiniciou e esqueceu as AppBars: registar de novo e reposicionar.
+    pub fn reregistar(&mut self) {
+        unsafe {
+            let mut abd = self.dados_appbar();
+            SHAppBarMessage(ABM_NEW, &mut abd);
+        }
+        self.posicionar();
+    }
+
     /// O ecrã mudou (posição ou escala).
     pub fn atualizar_monitor(&mut self, m: &Monitor) {
         self.monitor = m.clone();

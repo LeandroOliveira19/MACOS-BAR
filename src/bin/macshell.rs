@@ -12,12 +12,19 @@ use macshell::monitors::{diff_monitors, enumerate_monitors, Monitor};
 use macshell::ui::barra::{Barra, WM_APPBAR};
 use macshell::ui::janela::{criar_hwnd, definir_tratador};
 
+use macshell::estado::{caminho_estado, carregar};
+use macshell::taskbar;
+use windows::Win32::UI::Input::KeyboardAndMouse::{
+    RegisterHotKey, MOD_ALT, MOD_CONTROL, MOD_NOREPEAT, MOD_SHIFT,
+};
+
 const ID_RELOGIO: usize = 1;
 const ID_ECRAS: usize = 2;
 const ID_MEMORIA: usize = 3;
+const ID_REESCONDER: usize = 4;
+const ID_EMERGENCIA: i32 = 1;
 
 struct App {
-    principal: HWND,
     monitores: Vec<Monitor>,
     barras: Vec<Barra>,
 }
@@ -27,6 +34,7 @@ thread_local! {
 }
 
 static mut PRINCIPAL: isize = 0;
+static mut MSG_TASKBAR_CREATED: u32 = 0;
 
 fn hora_atual() -> String {
     let t = unsafe { windows::Win32::System::SystemInformation::GetLocalTime() };
@@ -85,8 +93,29 @@ fn com_app(f: impl FnOnce(&mut App)) {
     });
 }
 
-fn tratar(h: HWND, msg: u32, w: WPARAM, l: LPARAM) -> Option<LRESULT> {
+fn tratar(h: HWND, msg: u32, w: WPARAM, _l: LPARAM) -> Option<LRESULT> {
+    // O Explorer reiniciou: a barra de tarefas foi recriada (e as AppBars precisam de se registar).
+    if msg != 0 && msg == unsafe { MSG_TASKBAR_CREATED } && h == principal() {
+        medicoes::log("TaskbarCreated");
+        unsafe { SetTimer(Some(principal()), ID_REESCONDER, 500, None) };
+        return Some(LRESULT(0));
+    }
     match msg {
+        WM_TIMER if w.0 == ID_REESCONDER => {
+            unsafe { let _ = KillTimer(Some(h), ID_REESCONDER); }
+            com_app(|a| {
+                for b in &mut a.barras {
+                    b.reregistar();
+                }
+            });
+            taskbar::reaplicar_se_preciso();
+            Some(LRESULT(0))
+        }
+        WM_HOTKEY if w.0 as i32 == ID_EMERGENCIA => {
+            medicoes::log("atalho de emergencia");
+            unsafe { PostQuitMessage(0) };
+            Some(LRESULT(0))
+        }
         WM_TIMER if w.0 == ID_RELOGIO => {
             unsafe { SetTimer(Some(h), ID_RELOGIO, ms_ate_proximo_minuto(), None) };
             com_app(|a| a.desenhar_tudo());
@@ -95,6 +124,7 @@ fn tratar(h: HWND, msg: u32, w: WPARAM, l: LPARAM) -> Option<LRESULT> {
         WM_TIMER if w.0 == ID_ECRAS => {
             unsafe { let _ = KillTimer(Some(h), ID_ECRAS); }
             com_app(|a| a.atualizar_ecras());
+            taskbar::reaplicar_se_preciso();
             Some(LRESULT(0))
         }
         WM_TIMER if w.0 == ID_MEMORIA => {
@@ -158,7 +188,30 @@ fn main() {
     }
     medicoes::log("arranque");
 
+    // Uma execução anterior não repôs o sistema (crash): repor antes de começar.
+    if let Ok(antigo) = carregar(&caminho_estado()) {
+        medicoes::log("estado antigo encontrado: a repor primeiro");
+        let _ = taskbar::repor(&antigo);
+    }
+
+    unsafe {
+        MSG_TASKBAR_CREATED = RegisterWindowMessageW(w!("TaskbarCreated"));
+        let _ = RegisterHotKey(
+            Some(principal),
+            ID_EMERGENCIA,
+            MOD_CONTROL | MOD_ALT | MOD_SHIFT | MOD_NOREPEAT,
+            'Q' as u32,
+        );
+    }
+
     let monitores = enumerate_monitors();
+    let estado = taskbar::esconder(&monitores).expect("gravar estado");
+    let _vigilante = std::env::current_exe().ok().and_then(|p| {
+        std::process::Command::new(p.with_file_name("macshell-guard.exe"))
+            .args(["--pid", &std::process::id().to_string(), "--hwnd", &(principal.0 as isize).to_string()])
+            .spawn()
+            .ok()
+    });
     let mut barras = Vec::new();
     for m in &monitores {
         match Barra::new(m) {
@@ -166,7 +219,8 @@ fn main() {
             Err(e) => medicoes::log(&format!("erro a criar barra {}: {e}", m.id)),
         }
     }
-    APP.with(|a| *a.borrow_mut() = Some(App { principal, monitores, barras }));
+    APP.with(|a| *a.borrow_mut() = Some(App { monitores, barras }));
+    taskbar::reaplicar_se_preciso();
     com_app(|a| a.desenhar_tudo());
 
     let _detetor = DetetorBloqueios::iniciar(principal);
@@ -185,6 +239,8 @@ fn main() {
     }
     // Sai: as barras libertam o espaço reservado (ABM_REMOVE) ao serem destruídas.
     APP.with(|a| *a.borrow_mut() = None);
+    if taskbar::repor(&estado).is_err() {
+        taskbar::reiniciar_explorer();
+    }
     medicoes::log("saida");
-    let _ = principal;
 }
