@@ -1,0 +1,4 @@
+# O caminho do projeto é longo; o linker MSVC falha acima de 260 caracteres (LNK1104).
+# A pasta de compilação fica num caminho curto, fora do projeto.
+[build]
+target-dir = "C:/Users/l2and/AppData/Local/Temp/claude/14e294a4900da401/3fc9f7d1-bcdb-4a1f-8439-d8c1ef692d51/scratchpad/t"
