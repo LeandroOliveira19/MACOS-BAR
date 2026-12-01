@@ -23,21 +23,7 @@ pub fn e_do_explorer(caminho: &str) -> bool {
     caminho.rsplit('\\').next().is_some_and(|n| n.eq_ignore_ascii_case("explorer.exe"))
 }
 
-fn exe_da_janela(h: HWND) -> String {
-    use windows::Win32::System::Threading::{
-        OpenProcess, QueryFullProcessImageNameW, PROCESS_NAME_WIN32, PROCESS_QUERY_LIMITED_INFORMATION,
-    };
-    unsafe {
-        let mut pid = 0u32;
-        GetWindowThreadProcessId(h, Some(&mut pid));
-        let Ok(p) = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, false, pid) else { return String::new() };
-        let mut buf = [0u16; 1024];
-        let mut n = buf.len() as u32;
-        let ok = QueryFullProcessImageNameW(p, PROCESS_NAME_WIN32, windows::core::PWSTR(buf.as_mut_ptr()), &mut n).is_ok();
-        let _ = windows::Win32::Foundation::CloseHandle(p);
-        if ok { String::from_utf16_lossy(&buf[..n as usize]) } else { String::new() }
-    }
-}
+use crate::janelas::exe_da_janela;
 
 /// Janelas da barra de tarefas do Explorer (principal + uma por ecrã secundário), só do explorer.exe.
 fn barras_do_windows() -> Vec<HWND> {

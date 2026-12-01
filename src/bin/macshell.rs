@@ -7,6 +7,11 @@ use macshell::tray::host::{self, Botao, WM_TRAY_MUDOU};
 use macshell::tray::modelo::ListaTray;
 use macshell::tray::protocolo::DadosIcone;
 use macshell::ui::barra::{Painel, Zona};
+use macshell::dock_lugar::LugarDock;
+use macshell::janelas;
+use macshell::ui::dock::{px_icone_dock, Dock, Margem};
+use windows::Win32::UI::Accessibility::{SetWinEventHook, HWINEVENTHOOK};
+use windows::Win32::UI::Input::KeyboardAndMouse::{TrackMouseEvent, TME_LEAVE, TRACKMOUSEEVENT};
 
 use windows::core::w;
 use windows::Win32::Foundation::{HWND, LPARAM, LRESULT, WPARAM};
@@ -43,6 +48,41 @@ struct App {
     imagens: HashMap<(u32, i32), Option<Vec<u8>>>,
     visiveis_cfg: Option<Vec<String>>,
     painel: Option<Painel>,
+    apps: Vec<janelas::App>,
+    icones_dock: HashMap<(String, i32), Option<Vec<u8>>>,
+    dock: Option<Dock>,
+    lugar: LugarDock,
+    margens: Vec<Margem>,
+    em_margem: Option<String>,
+}
+
+const WM_MOUSELEAVE: u32 = 0x02A3;
+const ID_JANELAS: usize = 5;
+const ID_MARGEM: usize = 6;
+
+/// Eventos de janelas (fora do processo das apps: nada é injetado). Junta rajadas em 120 ms.
+unsafe extern "system" fn evento_janela(
+    _: HWINEVENTHOOK, _evento: u32, _h: HWND, id_obj: i32, id_filho: i32, _: u32, _: u32,
+) {
+    if id_obj == 0 && id_filho == 0 {
+        SetTimer(Some(principal()), ID_JANELAS, 120, None);
+    }
+}
+
+fn ativar(app: &janelas::App) {
+    unsafe {
+        let frente = GetForegroundWindow();
+        let hs: Vec<HWND> = app.janelas.iter().map(|h| HWND(*h as _)).collect();
+        let Some(&h) = hs.first() else { return };
+        if hs.contains(&frente) {
+            let _ = ShowWindow(frente, SW_MINIMIZE);
+        } else {
+            if IsIconic(h).as_bool() {
+                let _ = ShowWindow(h, SW_RESTORE);
+            }
+            let _ = SetForegroundWindow(h);
+        }
+    }
 }
 
 /// `%APPDATA%\MacShell\config.json` → `"tray_visiveis": ["Discord.exe", ...]`. Sem ficheiro: tudo à vista.
@@ -131,8 +171,79 @@ impl App {
         }
     }
 
-    /// Clique numa barra ou no painel. Devolve true se a janela era nossa.
+    fn monitor_da_dock(&self) -> Option<Monitor> {
+        self.monitores
+            .iter()
+            .find(|m| m.id == self.lugar.atual)
+            .or_else(|| self.monitores.iter().find(|m| m.primary))
+            .cloned()
+    }
+
+    fn imgs_dock(&mut self, m: &Monitor) -> Vec<Option<Vec<u8>>> {
+        let px = px_icone_dock(m);
+        let exes: Vec<String> = self.apps.iter().map(|a| a.exe.clone()).collect();
+        exes.into_iter()
+            .map(|e| self.icones_dock.entry((e.clone(), px)).or_insert_with(|| host::icone_do_exe(&e, px)).clone())
+            .collect()
+    }
+
+    /// Cria ou atualiza a Dock no ecrã atual. `animar`: a Dock mudou de ecrã.
+    fn refazer_dock(&mut self, animar: bool) {
+        let Some(m) = self.monitor_da_dock() else { return };
+        let imgs = self.imgs_dock(&m);
+        match &mut self.dock {
+            Some(d) => d.atualizar(&m, &imgs, animar),
+            None => match Dock::new(&m, &imgs) {
+                Ok(d) => self.dock = Some(d),
+                Err(e) => medicoes::log(&format!("erro a criar a Dock: {e}")),
+            },
+        }
+    }
+
+    fn refazer_margens(&mut self) {
+        self.margens.clear();
+        self.em_margem = None;
+        for m in self.monitores.clone() {
+            if m.id != self.lugar.atual {
+                match Margem::new(&m) {
+                    Ok(mg) => self.margens.push(mg),
+                    Err(e) => medicoes::log(&format!("erro na margem {}: {e}", m.id)),
+                }
+            }
+        }
+    }
+
+    fn atualizar_apps(&mut self) {
+        let t = std::time::Instant::now();
+        let novas = janelas::fundir_ordem(&self.apps, janelas::listar_apps());
+        let d = t.elapsed();
+        if d.as_millis() > 5 {
+            medicoes::log(&format!("listar apps demorou {} ms", d.as_millis()));
+        }
+        if novas != self.apps {
+            self.apps = novas;
+            self.refazer_dock(false);
+        }
+    }
+
+    fn mover_dock(&mut self, novo: &str) {
+        medicoes::log(&format!("Dock -> {novo}"));
+        self.refazer_dock(true);
+        self.refazer_margens();
+    }
+
+    /// Clique numa barra, no painel ou na Dock. Devolve true se a janela era nossa.
     fn clique(&mut self, h: HWND, x: i32, botao: Botao) -> bool {
+        if let Some(d) = &self.dock {
+            if d.hwnd() == h {
+                if botao == Botao::Esq {
+                    if let Some(app) = d.app_no_ponto(x).and_then(|i| self.apps.get(i)).cloned() {
+                        ativar(&app);
+                    }
+                }
+                return true;
+            }
+        }
         if let Some(p) = &self.painel {
             if p.hwnd() == h {
                 if let Some(Zona::Icone(i)) = p.zona_no_ponto(x) {
@@ -190,8 +301,14 @@ impl App {
                 }
             }
         }
+        let primario = novos.iter().find(|m| m.primary).map(|m| m.id.clone()).unwrap_or_default();
+        for id in &d.removed {
+            self.lugar.monitor_removido(id, &primario);
+        }
         self.monitores = novos;
         self.desenhar_tudo();
+        self.refazer_dock(false);
+        self.refazer_margens();
     }
 }
 
@@ -232,6 +349,54 @@ fn tratar(h: HWND, msg: u32, w: WPARAM, l: LPARAM) -> Option<LRESULT> {
         return Some(LRESULT(0));
     }
     match msg {
+        WM_TIMER if w.0 == ID_JANELAS => {
+            unsafe { let _ = KillTimer(Some(h), ID_JANELAS); }
+            com_app(|a| a.atualizar_apps());
+            Some(LRESULT(0))
+        }
+        // Rato numa margem inferior sem Dock: começa a contar; volta a ver passados 280 ms.
+        WM_MOUSEMOVE => {
+            let mut nossa = false;
+            com_app(|a| {
+                let Some(id) = a.margens.iter().find(|m| m.hwnd == h).map(|m| m.monitor_id.clone()) else { return };
+                nossa = true;
+                if a.em_margem.as_deref() != Some(id.as_str()) {
+                    a.em_margem = Some(id.clone());
+                    let mut tme = TRACKMOUSEEVENT {
+                        cbSize: std::mem::size_of::<TRACKMOUSEEVENT>() as u32,
+                        dwFlags: TME_LEAVE,
+                        hwndTrack: h,
+                        dwHoverTime: 0,
+                    };
+                    unsafe {
+                        let _ = TrackMouseEvent(&mut tme);
+                        SetTimer(Some(principal()), ID_MARGEM, 280, None);
+                    }
+                    a.lugar.rato_na_margem(&id, std::time::Instant::now());
+                }
+            });
+            nossa.then_some(LRESULT(0))
+        }
+        WM_MOUSELEAVE => {
+            com_app(|a| {
+                if a.margens.iter().any(|m| m.hwnd == h) {
+                    a.em_margem = None;
+                    a.lugar.rato_saiu();
+                }
+            });
+            None
+        }
+        WM_TIMER if w.0 == ID_MARGEM => {
+            unsafe { let _ = KillTimer(Some(h), ID_MARGEM); }
+            com_app(|a| {
+                if let Some(id) = a.em_margem.clone() {
+                    if let Some(novo) = a.lugar.rato_na_margem(&id, std::time::Instant::now()) {
+                        a.mover_dock(&novo);
+                    }
+                }
+            });
+            Some(LRESULT(0))
+        }
         WM_TIMER if w.0 == ID_REESCONDER => {
             unsafe { let _ = KillTimer(Some(h), ID_REESCONDER); }
             com_app(|a| {
@@ -366,6 +531,7 @@ fn main() {
         }
     }
     let lista = host::iniciar(principal);
+    let primario = monitores.iter().find(|m| m.primary).map(|m| m.id.clone()).unwrap_or_default();
     APP.with(|a| {
         *a.borrow_mut() = Some(App {
             monitores,
@@ -377,10 +543,27 @@ fn main() {
             imagens: HashMap::new(),
             visiveis_cfg: ler_config(),
             painel: None,
+            apps: Vec::new(),
+            icones_dock: HashMap::new(),
+            dock: None,
+            lugar: LugarDock::new(&primario),
+            margens: Vec::new(),
+            em_margem: None,
         })
     });
     taskbar::reaplicar_se_preciso();
-    com_app(|a| a.desenhar_tudo());
+    com_app(|a| {
+        a.desenhar_tudo();
+        a.atualizar_apps();
+        a.refazer_dock(false);
+        a.refazer_margens();
+    });
+    unsafe {
+        let f = WINEVENT_OUTOFCONTEXT | WINEVENT_SKIPOWNPROCESS;
+        SetWinEventHook(EVENT_OBJECT_DESTROY, EVENT_OBJECT_HIDE, None, Some(evento_janela), 0, 0, f);
+        SetWinEventHook(EVENT_OBJECT_NAMECHANGE, EVENT_OBJECT_NAMECHANGE, None, Some(evento_janela), 0, 0, f);
+        SetWinEventHook(EVENT_SYSTEM_FOREGROUND, EVENT_SYSTEM_FOREGROUND, None, Some(evento_janela), 0, 0, f);
+    }
 
     let _detetor = DetetorBloqueios::iniciar(principal);
     unsafe {

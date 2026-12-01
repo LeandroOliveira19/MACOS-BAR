@@ -71,3 +71,26 @@ das apps (versões 0 e 4), sem injetar nada noutros processos.
 2. Ao sair, repor a barra de tarefas encontrava a nossa própria janela `Shell_TrayWnd` (mesma classe)
    e deixava a do Explorer escondida. Agora só se mexe em janelas do `explorer.exe` (`e_do_explorer`).
    A barra de tarefas do utilizador ficou escondida uns segundos durante este teste e foi reposta à mão.
+
+## Task 6 — Dock mínima
+
+| Verificação | Resultado |
+|---|---|
+| Dock no ecrã principal com as apps abertas e ponto por baixo | OK (Chrome, Claude, Discord, Spotify, Explorador) |
+| Vidro e cantos arredondados | OK |
+| Rato parado na margem inferior do outro ecrã ~¼ s → Dock muda (com deslize no compositor) | OK (DISPLAY1 → DISPLAY2 → DISPLAY1) |
+| Clique: traz para a frente; clique na app já à frente → minimiza; novo clique → repõe | OK |
+| Listar apps no thread da interface | 27 ms só no arranque; depois < 5 ms (não registado) |
+| Sem bloqueios no `medicoes.log` | OK |
+| RAM | 54 MB |
+| Abrir/fechar apps atualiza a Dock em ≤ 0,5 s | PENDENTE (sessão com o utilizador) |
+| Desligar o monitor com a Dock nele → volta ao principal | PENDENTE (sessão com o utilizador) |
+
+Nota sobre o tamanho: a Dock ocupa a faixa que a barra de tarefas escondida reserva em baixo
+(48 px lógicos), por isso é mais baixa do que a do macOS (≈ 64). Afinação na Fase 3.
+
+**Aviso para o utilizador — disposição dos ecrãs:** o monitor externo está configurado **por cima**
+do ecrã do portátil e a margem inferior dele coincide com o topo do principal. O rato atravessa essa
+margem em vez de parar nela, por isso chamar a Dock para o monitor externo exige parar o rato
+exatamente na última linha. Com o monitor "ao lado" (como o utilizador o descreveu), funciona como no
+Mac. A disposição muda-se em Definições › Sistema › Ecrã.

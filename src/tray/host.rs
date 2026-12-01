@@ -252,6 +252,26 @@ pub fn clicar(d: &DadosIcone, botao: Botao, x: i32, y: i32) {
 /// Converte um ícone em BGRA pré-multiplicado de `px`×`px`, desenhando-o sobre preto e sobre branco
 /// (funciona para ícones com e sem canal alfa).
 pub fn icone_bgra(hicon: u32, px: i32) -> Option<Vec<u8>> {
+    icone_bgra_h(hicon_de(hicon), px)
+}
+
+/// Ícone do executável a `px`×`px` (BGRA pré-multiplicado).
+pub fn icone_do_exe(exe: &str, px: i32) -> Option<Vec<u8>> {
+    use windows::Win32::UI::Shell::SHDefExtractIconW;
+    let caminho: Vec<u16> = exe.encode_utf16().chain(std::iter::once(0)).collect();
+    let mut grande = HICON::default();
+    unsafe {
+        SHDefExtractIconW(windows::core::PCWSTR(caminho.as_ptr()), 0, 0, Some(&mut grande), None, px as u32).ok().ok()?;
+        if grande.is_invalid() {
+            return None;
+        }
+        let r = icone_bgra_h(grande, px);
+        let _ = DestroyIcon(grande);
+        r
+    }
+}
+
+pub fn icone_bgra_h(icone: HICON, px: i32) -> Option<Vec<u8>> {
     unsafe {
         let ecra = GetDC(None);
         let dc = CreateCompatibleDC(Some(ecra));
@@ -274,7 +294,7 @@ pub fn icone_bgra(hicon: u32, px: i32) -> Option<Vec<u8>> {
             let antigo = SelectObject(dc, bmp.into());
             let n = (px * px * 4) as usize;
             std::ptr::write_bytes(bits as *mut u8, fundo, n);
-            let ok = DrawIconEx(dc, 0, 0, hicon_de(hicon), px, px, 0, None, DI_NORMAL).is_ok();
+            let ok = DrawIconEx(dc, 0, 0, icone, px, px, 0, None, DI_NORMAL).is_ok();
             let _ = GdiFlush();
             let v = std::slice::from_raw_parts(bits as *const u8, n).to_vec();
             SelectObject(dc, antigo);

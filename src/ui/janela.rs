@@ -140,17 +140,26 @@ pub struct Janela {
     swap: IDXGISwapChain1,
     ctx: ID2D1DeviceContext,
     _alvo: IDCompositionTarget,
-    _visual: IDCompositionVisual,
+    visual: IDCompositionVisual,
     dpi: u32,
 }
 
 impl Janela {
     pub fn new(r: Rect, dpi: u32) -> Result<Janela> {
+        Self::com_cantos(r, dpi, false)
+    }
+
+    /// `arredondar`: cantos arredondados do Windows 11 (para a Dock e painéis).
+    pub fn com_cantos(r: Rect, dpi: u32, arredondar: bool) -> Result<Janela> {
         let g = grafico()?;
         let ex = WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE | WS_EX_TOPMOST | WS_EX_NOREDIRECTIONBITMAP;
         let hwnd = criar_hwnd(ex, WS_POPUP, r, w!("MacShell"))?;
         unsafe {
             aplicar_vidro(hwnd);
+            if arredondar {
+                let canto = DWMWCP_ROUND;
+                let _ = DwmSetWindowAttribute(hwnd, DWMWA_WINDOW_CORNER_PREFERENCE, &canto as *const _ as _, 4);
+            }
             let desc = DXGI_SWAP_CHAIN_DESC1 {
                 Width: r.width().max(1) as u32,
                 Height: r.height().max(1) as u32,
@@ -170,7 +179,29 @@ impl Janela {
             alvo.SetRoot(&visual)?;
             g.dcomp.Commit()?;
             let _ = ShowWindow(hwnd, SW_SHOWNOACTIVATE);
-            Ok(Janela { hwnd, swap, ctx, _alvo: alvo, _visual: visual, dpi })
+            Ok(Janela { hwnd, swap, ctx, _alvo: alvo, visual, dpi })
+        }
+    }
+
+    /// Entra a deslizar de baixo (`altura` px físicos) em 180 ms, com abrandamento no fim.
+    /// A animação corre no compositor do Windows: não ocupa o thread da interface.
+    pub fn deslizar_de_baixo(&self, altura: f32) {
+        const T: f64 = 0.18;
+        let t = T as f32;
+        unsafe {
+            let Ok(g) = grafico() else { return };
+            let Ok(a) = g.dcomp.CreateAnimation() else { return };
+            // v(t) = h·(1 − t/T)³
+            let _ = a.AddCubic(0.0, altura, -3.0 * altura / t, 3.0 * altura / (t * t), -altura / (t * t * t));
+            let _ = a.End(T, 0.0);
+            let _ = self.visual.SetOffsetY(&a);
+            let _ = g.dcomp.Commit();
+        }
+    }
+
+    pub fn mostrar(&self, sim: bool) {
+        unsafe {
+            let _ = ShowWindow(self.hwnd, if sim { SW_SHOWNOACTIVATE } else { SW_HIDE });
         }
     }
 
