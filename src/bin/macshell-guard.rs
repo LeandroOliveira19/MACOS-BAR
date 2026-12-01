@@ -10,7 +10,7 @@ use windows::Win32::System::Threading::{
 use windows::Win32::UI::WindowsAndMessaging::{SendMessageTimeoutW, SMTO_ABORTIFHUNG, WM_NULL};
 
 use macshell::estado::{caminho_estado, carregar};
-use macshell::guarda::{decidir, Acao};
+use macshell::guarda::{decidir, estado_e_do_vigiado, Acao};
 use macshell::medicoes::log;
 use macshell::taskbar::{reiniciar_explorer, repor};
 
@@ -39,7 +39,8 @@ fn main() {
         falhas = n;
         if acao == Acao::Repor {
             // Sem estado gravado = o MacShell saiu normalmente e já repôs tudo.
-            if let Ok(e) = carregar(&caminho_estado()) {
+            // Estado de outro pid = já arrancou uma execução nova; não é nosso.
+            if let Some(e) = carregar(&caminho_estado()).ok().filter(|e| estado_e_do_vigiado(e.pid_principal, pid as u32)) {
                 if vivo {
                     log("MacShell bloqueado: a terminar o processo");
                     unsafe {

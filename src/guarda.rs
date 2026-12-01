@@ -25,9 +25,21 @@ pub fn decidir(processo_vivo: bool, respondeu: bool, falhas_seguidas: u32) -> (A
     }
 }
 
+/// O estado gravado pertence ao processo que este vigilante observa? (Uma execução nova pode já ter
+/// gravado o seu estado enquanto a anterior ainda termina.)
+pub fn estado_e_do_vigiado(pid_no_estado: u32, pid_vigiado: u32) -> bool {
+    pid_no_estado == pid_vigiado
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn estado_de_outra_execucao_nao_e_reposto() {
+        assert!(estado_e_do_vigiado(100, 100));
+        assert!(!estado_e_do_vigiado(200, 100));
+    }
 
     #[test]
     fn morto_repor_logo() {

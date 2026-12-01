@@ -17,23 +17,60 @@ use crate::geom::Rect;
 use crate::medicoes::log;
 use crate::monitors::Monitor;
 
-/// Janelas da barra de tarefas do Explorer (principal + uma por ecrã secundário).
+/// O caminho do executável é o do Explorer? (A nossa área de notificação usa a mesma classe
+/// `Shell_TrayWnd`; nunca podemos confundi-la com a barra de tarefas.)
+pub fn e_do_explorer(caminho: &str) -> bool {
+    caminho.rsplit('\\').next().is_some_and(|n| n.eq_ignore_ascii_case("explorer.exe"))
+}
+
+fn exe_da_janela(h: HWND) -> String {
+    use windows::Win32::System::Threading::{
+        OpenProcess, QueryFullProcessImageNameW, PROCESS_NAME_WIN32, PROCESS_QUERY_LIMITED_INFORMATION,
+    };
+    unsafe {
+        let mut pid = 0u32;
+        GetWindowThreadProcessId(h, Some(&mut pid));
+        let Ok(p) = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, false, pid) else { return String::new() };
+        let mut buf = [0u16; 1024];
+        let mut n = buf.len() as u32;
+        let ok = QueryFullProcessImageNameW(p, PROCESS_NAME_WIN32, windows::core::PWSTR(buf.as_mut_ptr()), &mut n).is_ok();
+        let _ = windows::Win32::Foundation::CloseHandle(p);
+        if ok { String::from_utf16_lossy(&buf[..n as usize]) } else { String::new() }
+    }
+}
+
+/// Janelas da barra de tarefas do Explorer (principal + uma por ecrã secundário), só do explorer.exe.
 fn barras_do_windows() -> Vec<HWND> {
     let mut v = Vec::new();
-    unsafe {
-        if let Ok(h) = FindWindowW(w!("Shell_TrayWnd"), None) {
-            v.push(h);
-        }
+    for classe in [w!("Shell_TrayWnd"), w!("Shell_SecondaryTrayWnd")] {
         let mut depois: Option<HWND> = None;
-        while let Ok(h) = FindWindowExW(None, depois, w!("Shell_SecondaryTrayWnd"), None) {
-            if h.is_invalid() {
-                break;
+        unsafe {
+            while let Ok(h) = FindWindowExW(None, depois, classe, None) {
+                if h.is_invalid() {
+                    break;
+                }
+                if e_do_explorer(&exe_da_janela(h)) {
+                    v.push(h);
+                }
+                depois = Some(h);
             }
-            v.push(h);
-            depois = Some(h);
         }
     }
     v
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn so_o_explorer_conta() {
+        assert!(e_do_explorer("C:\\Windows\\explorer.exe"));
+        assert!(e_do_explorer("C:\\WINDOWS\\Explorer.EXE"));
+        assert!(!e_do_explorer("C:\\x\\macshell.exe"));
+        assert!(!e_do_explorer("C:\\x\\notexplorer.exe"));
+        assert!(!e_do_explorer(""));
+    }
 }
 
 fn definir_area(r: Rect) -> bool {

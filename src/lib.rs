@@ -6,6 +6,11 @@ pub mod guarda;
 pub mod medicoes;
 pub mod monitors;
 pub mod taskbar;
+pub mod tray {
+    pub mod host;
+    pub mod modelo;
+    pub mod protocolo;
+}
 pub mod ui {
     pub mod barra;
     pub mod janela;

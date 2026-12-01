@@ -43,3 +43,31 @@ de problema do WacOS. Causa: o Explorer recalcula a área a partir das AppBars, 
 tarefas escondida. Correção: não reescrever a área; a reserva em baixo fica e passa a ser o espaço da
 Dock (como no macOS com a Dock sempre visível). Custo: no ecrã sem Dock fica uma faixa vazia em baixo
 (48 px a 100%). Sem ocultação automática.
+
+## Task 5 — Ícones em segundo plano (critério de paragem da Fase 0)
+
+| Verificação | Resultado |
+|---|---|
+| Apps já abertas registam os ícones sem reiniciar | **OK**: 11 ícones em < 4 s (Discord, Medal, G HUB, Process Lasso, Windhawk, ISLC, MSI Afterburner, SteelSeries GG, Bluetooth, volume, Claude) |
+| App de 32 bits (MSI Afterburner) | OK (ícone recebido e desenhado) |
+| Ícones desenhados com transparência nos dois ecrãs (175% e 100%) | OK |
+| Clique direito, versão 0 (Discord) → menu da app por baixo do ícone, app em primeiro plano | OK |
+| Clique direito, versão 4 (Windhawk) → menu da app no sítio certo | OK |
+| Clique (G HUB) → app em primeiro plano | OK |
+| Seta com config `tray_visiveis` → painel com vidro e os restantes ícones | OK |
+| Duplo clique no Steam | PENDENTE (Steam não estava aberto) |
+| Fechar uma app → ícone desaparece; abrir → reaparece | PENDENTE (exige fechar apps do utilizador) |
+| Reiniciar o Explorer: ícones reaparecem, Win+E e Iniciar funcionam | PENDENTE (com o utilizador) |
+| Notificações do Windows continuam a aparecer | PENDENTE |
+| RAM com a área de notificação | 46 MB |
+
+**Veredicto do critério de paragem: passa.** Ícones existentes aparecem e os cliques abrem os menus
+das apps (versões 0 e 4), sem injetar nada noutros processos.
+
+**Bugs encontrados nos testes e corrigidos (com teste):**
+1. O vigilante de uma execução anterior (ainda a terminar) lia o `estado.json` de uma execução nova e
+   repunha a barra de tarefas com o protótipo a correr. Agora só repõe o estado do pid que vigia
+   (`estado_e_do_vigiado`).
+2. Ao sair, repor a barra de tarefas encontrava a nossa própria janela `Shell_TrayWnd` (mesma classe)
+   e deixava a do Explorer escondida. Agora só se mexe em janelas do `explorer.exe` (`e_do_explorer`).
+   A barra de tarefas do utilizador ficou escondida uns segundos durante este teste e foi reposta à mão.
