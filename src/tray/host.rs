@@ -53,7 +53,8 @@ fn tray_do_explorer() -> Option<HWND> {
             if h.is_invalid() {
                 return None;
             }
-            if h.0 as isize != nossa {
+            // Só a do explorer.exe (outra instância do MacShell também teria uma Shell_TrayWnd).
+            if h.0 as isize != nossa && crate::taskbar::e_do_explorer(&crate::janelas::exe_da_janela(h)) {
                 return Some(h);
             }
             depois = Some(h);
@@ -134,6 +135,9 @@ unsafe extern "system" fn proc_tray(h: HWND, m: u32, w: WPARAM, l: LPARAM) -> LR
             LRESULT(0)
         }
         WM_COPYDATA => {
+            if l.0 == 0 {
+                return LRESULT(0);
+            }
             let cds = &*(l.0 as *const COPYDATASTRUCT);
             let bytes = if cds.lpData.is_null() || cds.cbData == 0 {
                 &[][..]
@@ -212,6 +216,43 @@ pub enum Botao {
     Esq,
     Dir,
     Duplo,
+    /// O botão soltado logo a seguir a um duplo clique: só WM_LBUTTONUP, sem clique simulado.
+    SoltarDepoisDeDuplo,
+}
+
+/// Mensagem de rato recebida na barra → ação, tendo em conta se a anterior foi um duplo clique.
+/// Devolve a ação e o novo valor de "a anterior foi um duplo clique".
+pub fn botao_do_rato(msg: u32, depois_de_duplo: bool) -> (Option<Botao>, bool) {
+    match msg {
+        WM_LBUTTONUP if depois_de_duplo => (Some(Botao::SoltarDepoisDeDuplo), false),
+        WM_LBUTTONUP => (Some(Botao::Esq), false),
+        WM_LBUTTONDBLCLK => (Some(Botao::Duplo), true),
+        WM_RBUTTONUP => (Some(Botao::Dir), false),
+        _ => (None, depois_de_duplo),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn duplo_clique_nao_gera_clique_extra() {
+        // Sequência real: DOWN, UP, DBLCLK, UP.
+        let (a, f) = botao_do_rato(WM_LBUTTONUP, false);
+        assert_eq!((a, f), (Some(Botao::Esq), false));
+        let (a, f) = botao_do_rato(WM_LBUTTONDBLCLK, f);
+        assert_eq!((a, f), (Some(Botao::Duplo), true));
+        let (a, f) = botao_do_rato(WM_LBUTTONUP, f);
+        assert_eq!((a, f), (Some(Botao::SoltarDepoisDeDuplo), false));
+        assert_eq!(botao_do_rato(WM_LBUTTONUP, f).0, Some(Botao::Esq));
+    }
+
+    #[test]
+    fn direito_e_outros() {
+        assert_eq!(botao_do_rato(WM_RBUTTONUP, true), (Some(Botao::Dir), false));
+        assert_eq!(botao_do_rato(WM_MOUSEMOVE, true), (None, true));
+    }
 }
 
 const NIN_SELECT: u32 = WM_USER;
@@ -230,7 +271,8 @@ pub fn clicar(d: &DadosIcone, botao: Botao, x: i32, y: i32) {
     let seq: &[u32] = match botao {
         Botao::Esq => &[WM_LBUTTONDOWN, WM_LBUTTONUP, NIN_SELECT],
         Botao::Dir => &[WM_RBUTTONDOWN, WM_RBUTTONUP, WM_CONTEXTMENU],
-        Botao::Duplo => &[WM_LBUTTONDBLCLK, WM_LBUTTONUP],
+        Botao::Duplo => &[WM_LBUTTONDBLCLK],
+        Botao::SoltarDepoisDeDuplo => &[WM_LBUTTONUP],
     };
     for &evento in seq {
         // Versões antigas (< 3) só recebem as mensagens de rato.

@@ -250,8 +250,13 @@ impl Janela {
             f(&self.ctx);
             let fim = self.ctx.EndDraw(None, None);
             self.ctx.SetTarget(None);
-            fim?;
-            self.swap.Present(1, DXGI_PRESENT(0)).ok()
+            let r = fim.and_then(|_| self.swap.Present(1, DXGI_PRESENT(0)).ok());
+            if let Err(e) = &r {
+                if e_perda_de_dispositivo(e.code().0) {
+                    PERDA.store(true, std::sync::atomic::Ordering::Relaxed);
+                }
+            }
+            r
         }
     }
 }
@@ -319,6 +324,42 @@ unsafe fn acrilico(hwnd: HWND, tinta: u32) -> bool {
         tamanho: std::mem::size_of::<AccentPolicy>(),
     };
     f(hwnd, &mut d) != 0
+}
+
+/// O erro significa que a GPU foi reiniciada (TDR, atualização do driver) e os recursos têm de ser
+/// recriados?
+static PERDA: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+/// Houve perda do dispositivo gráfico desde a última chamada? (Limpa o aviso.)
+pub fn dispositivo_perdido() -> bool {
+    PERDA.swap(false, std::sync::atomic::Ordering::Relaxed)
+}
+
+/// Esquece os recursos gráficos partilhados; os próximos são criados de novo.
+/// Só depois de destruir todas as `Janela`s que os usavam.
+pub fn reiniciar_grafico() {
+    GRAFICO.with(|g| *g.borrow_mut() = None);
+}
+
+pub fn e_perda_de_dispositivo(codigo: i32) -> bool {
+    const RECREATE_TARGET: u32 = 0x8899_000C;
+    const DEVICE_REMOVED: u32 = 0x887A_0005;
+    const DEVICE_RESET: u32 = 0x887A_0007;
+    matches!(codigo as u32, RECREATE_TARGET | DEVICE_REMOVED | DEVICE_RESET)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn reconhece_perda_de_dispositivo() {
+        assert!(e_perda_de_dispositivo(0x8899000Cu32 as i32)); // D2DERR_RECREATE_TARGET
+        assert!(e_perda_de_dispositivo(0x887A0005u32 as i32)); // DXGI_ERROR_DEVICE_REMOVED
+        assert!(e_perda_de_dispositivo(0x887A0007u32 as i32)); // DXGI_ERROR_DEVICE_RESET
+        assert!(!e_perda_de_dispositivo(0x80070057u32 as i32)); // E_INVALIDARG
+        assert!(!e_perda_de_dispositivo(0));
+    }
 }
 
 /// Pincel sólido (cor RGBA 0–1).

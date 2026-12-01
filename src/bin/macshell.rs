@@ -11,6 +11,9 @@ use macshell::dock_lugar::LugarDock;
 use macshell::janelas;
 use macshell::ui::dock::{px_icone_dock, Dock, Margem};
 use macshell::jogo;
+use macshell::ui::janela::{dispositivo_perdido, reiniciar_grafico};
+use windows::Win32::Foundation::{GetLastError, ERROR_ALREADY_EXISTS};
+use windows::Win32::System::Threading::CreateMutexW;
 use windows::Win32::UI::Accessibility::{SetWinEventHook, UnhookWinEvent, HWINEVENTHOOK};
 use windows::Win32::UI::Input::KeyboardAndMouse::{TrackMouseEvent, TME_LEAVE, TRACKMOUSEEVENT};
 
@@ -119,6 +122,10 @@ thread_local! {
     static APP: RefCell<Option<App>> = const { RefCell::new(None) };
 }
 
+thread_local! {
+    static DEPOIS_DE_DUPLO: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+}
+
 static mut PRINCIPAL: isize = 0;
 static mut MSG_TASKBAR_CREATED: u32 = 0;
 
@@ -160,6 +167,32 @@ impl App {
         self.escondidos = seta;
         let em_uso: Vec<u32> = self.tray.iter().chain(&self.escondidos).map(|d| d.hicon).collect();
         self.imagens.retain(|(h, _), _| em_uso.contains(h));
+    }
+
+    /// A GPU foi reiniciada (TDR, driver): recriar barras e Dock com recursos novos.
+    fn verificar_dispositivo(&mut self) {
+        if !dispositivo_perdido() {
+            return;
+        }
+        medicoes::log("dispositivo grafico perdido: a recriar as janelas");
+        self.painel = None;
+        self.dock = None;
+        self.barras.clear();
+        reiniciar_grafico();
+        for m in self.monitores.clone() {
+            match Barra::new(&m) {
+                Ok(b) => self.barras.push(b),
+                Err(e) => medicoes::log(&format!("erro a recriar barra {}: {e}", m.id)),
+            }
+        }
+        self.desenhar_tudo();
+        self.refazer_dock(false);
+        for b in &self.barras {
+            b.mostrar(!self.ocupados.contains(&b.monitor.id));
+        }
+        if let Some(d) = &self.dock {
+            d.mostrar(!self.ocupados.contains(&d.monitor.id));
+        }
     }
 
     fn desenhar_tudo(&mut self) {
@@ -393,11 +426,12 @@ fn com_app(f: impl FnOnce(&mut App)) {
 }
 
 fn tratar(h: HWND, msg: u32, w: WPARAM, l: LPARAM) -> Option<LRESULT> {
-    let botao = match msg {
-        WM_LBUTTONUP => Some(Botao::Esq),
-        WM_RBUTTONUP => Some(Botao::Dir),
-        WM_LBUTTONDBLCLK => Some(Botao::Duplo),
-        _ => None,
+    let botao = if matches!(msg, WM_LBUTTONUP | WM_RBUTTONUP | WM_LBUTTONDBLCLK) {
+        let (b, duplo) = host::botao_do_rato(msg, DEPOIS_DE_DUPLO.with(|d| d.get()));
+        DEPOIS_DE_DUPLO.with(|d| d.set(duplo));
+        b
+    } else {
+        None
     };
     if let Some(botao) = botao {
         let x = (l.0 & 0xFFFF) as i16 as i32;
@@ -409,6 +443,7 @@ fn tratar(h: HWND, msg: u32, w: WPARAM, l: LPARAM) -> Option<LRESULT> {
         com_app(|a| {
             a.recalcular_tray();
             a.desenhar_tudo();
+            a.verificar_dispositivo();
         });
         return Some(LRESULT(0));
     }
@@ -426,7 +461,10 @@ fn tratar(h: HWND, msg: u32, w: WPARAM, l: LPARAM) -> Option<LRESULT> {
         }
         WM_TIMER if w.0 == ID_JANELAS => {
             unsafe { let _ = KillTimer(Some(h), ID_JANELAS); }
-            com_app(|a| a.atualizar_apps());
+            com_app(|a| {
+                a.atualizar_apps();
+                a.verificar_dispositivo();
+            });
             Some(LRESULT(0))
         }
         // Rato numa margem inferior sem Dock: começa a contar; volta a ver passados 280 ms.
@@ -489,12 +527,18 @@ fn tratar(h: HWND, msg: u32, w: WPARAM, l: LPARAM) -> Option<LRESULT> {
         }
         WM_TIMER if w.0 == ID_RELOGIO => {
             unsafe { SetTimer(Some(h), ID_RELOGIO, ms_ate_proximo_minuto(), None) };
-            com_app(|a| a.desenhar_tudo());
+            com_app(|a| {
+                a.desenhar_tudo();
+                a.verificar_dispositivo();
+            });
             Some(LRESULT(0))
         }
         WM_TIMER if w.0 == ID_ECRAS => {
             unsafe { let _ = KillTimer(Some(h), ID_ECRAS); }
-            com_app(|a| a.atualizar_ecras());
+            com_app(|a| {
+                a.atualizar_ecras();
+                a.verificar_dispositivo();
+            });
             taskbar::reaplicar_se_preciso();
             Some(LRESULT(0))
         }
@@ -560,6 +604,16 @@ fn main() {
         return;
     }
 
+    // Uma só instância: duas disputavam o estado e reencaminhavam a área de notificação entre si.
+    let _instancia = unsafe {
+        let m = CreateMutexW(None, false, w!("Local\\MacShell"));
+        if GetLastError() == ERROR_ALREADY_EXISTS {
+            medicoes::log("ja existe uma instancia a correr: a sair");
+            return;
+        }
+        m
+    };
+
     definir_tratador(tratar);
     let principal = criar_hwnd(
         WS_EX_TOOLWINDOW,
@@ -590,14 +644,19 @@ fn main() {
         );
     }
 
-    let monitores = enumerate_monitors();
-    let estado = taskbar::esconder(&monitores).expect("gravar estado");
-    let _vigilante = std::env::current_exe().ok().and_then(|p| {
+    // O vigilante arranca ANTES de esconder: sem ele, nunca se esconde a barra de tarefas.
+    let vigilante = std::env::current_exe().and_then(|p| {
         std::process::Command::new(p.with_file_name("macshell-guard.exe"))
             .args(["--pid", &std::process::id().to_string(), "--hwnd", &(principal.0 as isize).to_string()])
             .spawn()
-            .ok()
     });
+    if let Err(e) = vigilante {
+        medicoes::log(&format!("vigilante nao arrancou ({e}): a sair sem esconder a barra de tarefas"));
+        return;
+    }
+
+    let monitores = enumerate_monitors();
+    let estado = taskbar::esconder(&monitores).expect("gravar estado");
     let mut barras = Vec::new();
     for m in &monitores {
         match Barra::new(m) {

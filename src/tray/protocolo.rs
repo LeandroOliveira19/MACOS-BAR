@@ -128,7 +128,8 @@ pub fn descodificar(dw_data: usize, bytes: &[u8]) -> Result<MsgTray, ErroTray> {
                 tip: texto_em(bytes, 32, 128),
                 estado: u32_em(bytes, 288),
                 mascara_estado: u32_em(bytes, 292),
-                version: u32_em(bytes, 808),
+                // União uTimeout/uVersion: só é versão num NIM_SETVERSION.
+                version: if cmd == Cmd::SetVersion { u32_em(bytes, 808) } else { 0 },
                 guid,
             };
             Ok(MsgTray::Icone { cmd, dados })
@@ -206,6 +207,16 @@ pub mod testes {
         let b = montar(0, 5, 2, NIF_ICON, 0, 0x77, "Velha", 0);
         match descodificar(1, &b[..288]).unwrap() {
             MsgTray::Icone { dados, .. } => assert_eq!((dados.hicon, dados.tip.as_str(), dados.version), (0x77, "Velha", 0)),
+            outro => panic!("{outro:?}"),
+        }
+    }
+
+    #[test]
+    fn timeout_do_balao_nao_e_versao() {
+        // Offset 808 é uma união uTimeout/uVersion: num NIM_ADD com balão traz o tempo (10000 ms).
+        let b = montar(0, 1, 1, 0x10, 0, 0, "", 10000);
+        match descodificar(1, &b).unwrap() {
+            MsgTray::Icone { dados, .. } => assert_eq!(dados.version, 0),
             outro => panic!("{outro:?}"),
         }
     }

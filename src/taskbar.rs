@@ -9,11 +9,10 @@
 use std::io;
 
 use windows::core::w;
-use windows::Win32::Foundation::{HWND, RECT};
+use windows::Win32::Foundation::HWND;
 use windows::Win32::UI::WindowsAndMessaging::*;
 
 use crate::estado::{caminho_estado, guardar, Estado};
-use crate::geom::Rect;
 use crate::medicoes::log;
 use crate::monitors::Monitor;
 
@@ -59,12 +58,6 @@ mod tests {
     }
 }
 
-fn definir_area(r: Rect) -> bool {
-    let rc = RECT { left: r.left, top: r.top, right: r.right, bottom: r.bottom };
-    unsafe {
-        SystemParametersInfoW(SPI_SETWORKAREA, 0, Some(&rc as *const _ as _), SPIF_SENDCHANGE).is_ok()
-    }
-}
 
 fn esconder_barras_do_windows() {
     for h in barras_do_windows() {
@@ -92,16 +85,17 @@ pub fn reaplicar_se_preciso() {
     esconder_barras_do_windows();
 }
 
-/// Mostra de novo a barra de tarefas, repõe as áreas originais e apaga o estado.
-pub fn repor(e: &Estado) -> io::Result<()> {
+/// Mostra de novo a barra de tarefas e apaga o estado.
+///
+/// Não reescreve áreas de trabalho: nunca as alteramos (só AppBars, que o Explorer recalcula ao
+/// mostrar a barra de tarefas e ao remover as nossas). Repor retângulos guardados podia aplicar
+/// áreas de uma disposição de ecrãs que já não existe.
+pub fn repor(_e: &Estado) -> io::Result<()> {
     let barras = barras_do_windows();
     for h in &barras {
         unsafe {
             let _ = ShowWindow(*h, SW_SHOWNA);
         }
-    }
-    for (_, r) in &e.areas_originais {
-        definir_area(*r);
     }
     let _ = std::fs::remove_file(caminho_estado());
     log("barra de tarefas reposta");
