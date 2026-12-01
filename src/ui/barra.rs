@@ -90,6 +90,11 @@ impl Barra {
         self.posicionar();
     }
 
+    /// Esconder/mostrar (ecrã ocupado por um jogo ou vídeo em ecrã inteiro). Nunca ativa a janela.
+    pub fn mostrar(&self, sim: bool) {
+        self.janela.mostrar(sim);
+    }
+
     /// O ecrã mudou (posição ou escala).
     pub fn atualizar_monitor(&mut self, m: &Monitor) {
         self.monitor = m.clone();

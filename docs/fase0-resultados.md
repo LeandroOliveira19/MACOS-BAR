@@ -94,3 +94,17 @@ do ecrã do portátil e a margem inferior dele coincide com o topo do principal.
 margem em vez de parar nela, por isso chamar a Dock para o monitor externo exige parar o rato
 exatamente na última linha. Com o monitor "ao lado" (como o utilizador o descreveu), funciona como no
 Mac. A disposição muda-se em Definições › Sistema › Ecrã.
+
+## Task 7 — Jogos e ecrã inteiro
+
+Teste com uma janela "borderless" a ocupar um ecrã inteiro (simula um jogo):
+
+| Verificação | Resultado |
+|---|---|
+| Janela borderless no externo → barra do externo some, a do principal fica | OK |
+| Alt+Tab para fora → barra volta; Alt+Tab de volta → some outra vez (à primeira) | OK |
+| Mover a janela para o principal → troca o ecrã escondido (deteção pelo LOCATIONCHANGE só do processo da frente) | OK |
+| Fechar → tudo volta | OK |
+| Nunca ativa nem rouba o foco | OK (janelas WS_EX_NOACTIVATE; nunca SetForegroundWindow por iniciativa própria) |
+| CS2, EA FC 27, Minecraft (janela e F11), vídeo em ecrã inteiro no browser | PENDENTE (sessão com o utilizador) |
+| Nenhum aviso de anti-cheat | PENDENTE (sessão com o utilizador) |

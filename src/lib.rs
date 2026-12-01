@@ -3,6 +3,7 @@
 pub mod dock_lugar;
 pub mod estado;
 pub mod janelas;
+pub mod jogo;
 pub mod geom;
 pub mod guarda;
 pub mod medicoes;

@@ -10,7 +10,8 @@ use macshell::ui::barra::{Painel, Zona};
 use macshell::dock_lugar::LugarDock;
 use macshell::janelas;
 use macshell::ui::dock::{px_icone_dock, Dock, Margem};
-use windows::Win32::UI::Accessibility::{SetWinEventHook, HWINEVENTHOOK};
+use macshell::jogo;
+use windows::Win32::UI::Accessibility::{SetWinEventHook, UnhookWinEvent, HWINEVENTHOOK};
 use windows::Win32::UI::Input::KeyboardAndMouse::{TrackMouseEvent, TME_LEAVE, TRACKMOUSEEVENT};
 
 use windows::core::w;
@@ -54,6 +55,21 @@ struct App {
     lugar: LugarDock,
     margens: Vec<Margem>,
     em_margem: Option<String>,
+    /// Ecrãs ocupados por um jogo/vídeo em ecrã inteiro (a interface sai do caminho neles).
+    ocupados: Vec<String>,
+    /// Hook de LOCATIONCHANGE só do processo da janela da frente (F11, "borderless").
+    hook_frente: Option<(u32, HWINEVENTHOOK)>,
+}
+
+const ID_JOGO: usize = 7;
+
+/// A janela da frente mudou de tamanho/posição (só eventos do processo dela).
+unsafe extern "system" fn evento_frente(
+    _: HWINEVENTHOOK, _evento: u32, h: HWND, id_obj: i32, id_filho: i32, _: u32, _: u32,
+) {
+    if id_obj == 0 && id_filho == 0 && h == GetForegroundWindow() {
+        SetTimer(Some(principal()), ID_JOGO, 50, None);
+    }
 }
 
 const WM_MOUSELEAVE: u32 = 0x02A3;
@@ -66,6 +82,7 @@ unsafe extern "system" fn evento_janela(
 ) {
     if id_obj == 0 && id_filho == 0 {
         SetTimer(Some(principal()), ID_JANELAS, 120, None);
+        SetTimer(Some(principal()), ID_JOGO, 50, None);
     }
 }
 
@@ -226,10 +243,63 @@ impl App {
         }
     }
 
+    /// Recalcula que ecrãs estão ocupados pela janela da frente e esconde/mostra a interface neles.
+    fn recalcular_jogo(&mut self) {
+        let frente = jogo::frente_atual();
+        // Acompanhar mudanças de tamanho só do processo da janela da frente.
+        if let Some((h, _)) = &frente {
+            let mut pid = 0u32;
+            unsafe { GetWindowThreadProcessId(*h, Some(&mut pid)) };
+            if self.hook_frente.map(|(p, _)| p) != Some(pid) && pid != std::process::id() {
+                unsafe {
+                    if let Some((_, antigo)) = self.hook_frente.take() {
+                        let _ = UnhookWinEvent(antigo);
+                    }
+                    let novo = SetWinEventHook(
+                        EVENT_OBJECT_LOCATIONCHANGE, EVENT_OBJECT_LOCATIONCHANGE, None, Some(evento_frente),
+                        pid, 0, WINEVENT_OUTOFCONTEXT,
+                    );
+                    self.hook_frente = Some((pid, novo));
+                }
+            }
+        }
+        let estado = jogo::estado_notificacoes();
+        let ocupados: Vec<String> = match &frente {
+            Some((_, f)) => self.monitores.iter().filter(|m| jogo::ecra_ocupado(f, m, estado)).map(|m| m.id.clone()).collect(),
+            None => Vec::new(),
+        };
+        if ocupados == self.ocupados {
+            return;
+        }
+        medicoes::log(&format!(
+            "ecras ocupados: {ocupados:?} (frente {:?}, estado {estado})",
+            frente.as_ref().map(|(_, f)| f.classe.clone())
+        ));
+        self.ocupados = ocupados;
+        self.painel = None;
+        for b in &self.barras {
+            b.mostrar(!self.ocupados.contains(&b.monitor.id));
+        }
+        if let Some(d) = &self.dock {
+            d.mostrar(!self.ocupados.contains(&d.monitor.id));
+        }
+        for mg in &self.margens {
+            mg.mostrar(!self.ocupados.contains(&mg.monitor_id));
+        }
+    }
+
     fn mover_dock(&mut self, novo: &str) {
         medicoes::log(&format!("Dock -> {novo}"));
-        self.refazer_dock(true);
+        // Sem animação enquanto houver um jogo/vídeo em ecrã inteiro.
+        let animar = self.ocupados.is_empty();
+        self.refazer_dock(animar);
         self.refazer_margens();
+        if let Some(d) = &self.dock {
+            d.mostrar(!self.ocupados.contains(&d.monitor.id));
+        }
+        for mg in &self.margens {
+            mg.mostrar(!self.ocupados.contains(&mg.monitor_id));
+        }
     }
 
     /// Clique numa barra, no painel ou na Dock. Devolve true se a janela era nossa.
@@ -349,6 +419,11 @@ fn tratar(h: HWND, msg: u32, w: WPARAM, l: LPARAM) -> Option<LRESULT> {
         return Some(LRESULT(0));
     }
     match msg {
+        WM_TIMER if w.0 == ID_JOGO => {
+            unsafe { let _ = KillTimer(Some(h), ID_JOGO); }
+            com_app(|a| a.recalcular_jogo());
+            Some(LRESULT(0))
+        }
         WM_TIMER if w.0 == ID_JANELAS => {
             unsafe { let _ = KillTimer(Some(h), ID_JANELAS); }
             com_app(|a| a.atualizar_apps());
@@ -549,6 +624,8 @@ fn main() {
             lugar: LugarDock::new(&primario),
             margens: Vec::new(),
             em_margem: None,
+            ocupados: Vec::new(),
+            hook_frente: None,
         })
     });
     taskbar::reaplicar_se_preciso();
@@ -557,6 +634,7 @@ fn main() {
         a.atualizar_apps();
         a.refazer_dock(false);
         a.refazer_margens();
+        a.recalcular_jogo();
     });
     unsafe {
         let f = WINEVENT_OUTOFCONTEXT | WINEVENT_SKIPOWNPROCESS;
