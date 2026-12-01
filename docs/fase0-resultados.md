@@ -108,3 +108,44 @@ Teste com uma janela "borderless" a ocupar um ecrã inteiro (simula um jogo):
 | Nunca ativa nem rouba o foco | OK (janelas WS_EX_NOACTIVATE; nunca SetForegroundWindow por iniciativa própria) |
 | CS2, EA FC 27, Minecraft (janela e F11), vídeo em ecrã inteiro no browser | PENDENTE (sessão com o utilizador) |
 | Nenhum aviso de anti-cheat | PENDENTE (sessão com o utilizador) |
+
+Durante a medição da Task 8, um vídeo do Chrome em ecrã inteiro no monitor externo foi detetado
+corretamente (barra desse ecrã escondida e reposta ao sair do ecrã inteiro).
+
+## Task 8 — Medições (`tools\medir.ps1`)
+
+| Métrica | Meta | Medido (5 min em repouso, barra + Dock + 11 ícones) |
+|---|---|---|
+| RAM total (principal + vigilante) | < 120 MB | **59 MB** (máx. 59,2) |
+| CPU em repouso | ~0% | **0,027%** (de 16 threads) |
+| GPU em repouso | 0 | **0,02%** |
+| Bloqueios da interface > 50 ms | nenhum | **nenhum** em 5 min |
+| Arranque até estar utilizável | < 2 s | **≈ 0,4 s** (do "arranque" ao "pronto" no log) |
+| Fluidez a 240 Hz durante a mudança de ecrã da Dock | ≥ 95% dos frames ≤ 4,6 ms | PENDENTE: a animação corre no compositor do Windows, não no nosso processo; medir com PresentMon na sessão com o utilizador |
+| FPS em jogos com e sem o protótipo | diferença ≤ ±2% | PENDENTE (CS2, EA FC 27 com PresentMon, com o utilizador) |
+
+Nota: o processo principal demora 4–6 s a terminar depois de sair (libertação do dispositivo
+gráfico). A barra de tarefas é reposta antes disso, por isso não se nota.
+
+## Conclusão e recomendação
+
+Os 5 riscos da Fase 0:
+
+1. **Ícones em segundo plano**: resolvido. Apps já abertas aparecem em < 4 s, cliques e menus
+   funcionam (versões 0 e 4), sem injeção.
+2. **Dois ecrãs**: barra nos dois, escalas 175%/100% nítidas, Dock muda de ecrã. Falta testar
+   ligar/desligar o monitor e mudar a escala com o protótipo a correr.
+3. **Jogos**: deteção por ecrã e Alt+Tab corretos com janela simulada e vídeo real. Falta jogar.
+4. **Consumo**: muito abaixo das metas (59 MB, ~0% CPU/GPU).
+5. **Esconder/repor a barra de tarefas**: funciona, incluindo crash (0,9 s). Corrigidos dois bugs
+   graves encontrados nos testes.
+
+**Recomendação:** avançar para a Fase 1 sobre este código, depois de uma sessão de testes com o
+utilizador para os pontos PENDENTES (sobretudo jogos reais com PresentMon, reiniciar o Explorer e
+ligar/desligar o monitor).
+
+Decisões a confirmar pelo utilizador:
+- A Dock ocupa a faixa reservada em baixo (mais baixa que a do Mac); no ecrã sem Dock fica uma faixa
+  vazia de 48 px.
+- Disposição dos ecrãs: o monitor externo está por cima do portátil; para chamar a Dock como no Mac,
+  convém pô-lo ao lado.
